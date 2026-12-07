@@ -1,9 +1,11 @@
 """SpeciLab: Flask web app for analyzing website fonts, color palettes,
-design styles, page content, and images, then exporting results to Markdown (.md).
+design styles (Gemini / Amazon Bedrock / Groq / OpenAI with local fallback),
+page content, and images, then exporting results to Markdown (.md).
 """
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -12,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 import boto3
+import requests
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
@@ -39,14 +42,59 @@ DEFAULT_BEDROCK_MODELS = (
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 EXPORT_DIR = os.path.join(BASE_DIR, "exports")
 
+DESIGN_STYLE_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "archetype": {
+            "type": "string",
+            "description": "Nama kategori gaya desain yang spesifik dalam Bahasa Indonesia.",
+        },
+        "summary": {
+            "type": "string",
+            "description": "Ringkasan 2 kalimat dalam Bahasa Indonesia tentang karakter visual, hierarki tipografi, dan palet warna.",
+        },
+        "font_recommendations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "category": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["name", "category", "reason"],
+            },
+        },
+    },
+    "required": ["archetype", "summary", "font_recommendations"],
+}
+
 app = Flask(__name__)
 
 
+def _has_real_key(env_name: str) -> bool:
+    val = (os.getenv(env_name) or "").strip()
+    return bool(val) and not val.startswith("your_")
+
+
+def _configured_ai_providers() -> list[str]:
+    providers: list[str] = []
+    if _has_real_key("GEMINI_API_KEY") or _has_real_key("GOOGLE_API_KEY"):
+        providers.append("gemini")
+    if _has_real_key("AWS_ACCESS_KEY_ID") and _has_real_key("AWS_SECRET_ACCESS_KEY"):
+        providers.append("bedrock")
+    if _has_real_key("GROQ_API_KEY"):
+        providers.append("groq")
+    if _has_real_key("OPENAI_API_KEY"):
+        providers.append("openai")
+    return providers
+
+
 def _aws_session() -> tuple[boto3.Session | None, str]:
-    region = os.getenv("AWS_REGION", DEFAULT_REGION).strip() or DEFAULT_REGION
-    access_key = os.getenv("AWS_ACCESS_KEY_ID", "").strip()
-    secret_key = os.getenv("AWS_SECRET_ACCESS_KEY", "").strip()
-    session_token = os.getenv("AWS_SESSION_TOKEN", "").strip()
+    region = (os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or DEFAULT_REGION).strip() or DEFAULT_REGION
+    access_key = (os.getenv("AWS_ACCESS_KEY_ID") or "").strip()
+    secret_key = (os.getenv("AWS_SECRET_ACCESS_KEY") or "").strip()
+    session_token = (os.getenv("AWS_SESSION_TOKEN") or "").strip()
 
     if access_key and secret_key and access_key != "your_access_key_id":
         kwargs: dict[str, str] = {
@@ -97,30 +145,17 @@ def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
         return None
 
 
-def _enhance_design_style_with_bedrock(
-    session: boto3.Session | None,
-    region: str,
+def _build_design_prompt(
     heuristic_style: dict[str, Any],
     fonts_info: dict[str, Any],
     colors: list[dict[str, Any]],
     content_info: dict[str, Any],
-) -> dict[str, Any]:
-    if session is None:
-        return heuristic_style
-
-    configured_model = os.getenv("BEDROCK_MODEL_ID", "").strip()
-    candidates: list[str] = []
-    if configured_model:
-        candidates.append(configured_model)
-    for model_id in DEFAULT_BEDROCK_MODELS:
-        if model_id not in candidates:
-            candidates.append(model_id)
-
+) -> str:
     font_summary = ", ".join(f"{f['name']} ({f['role']})" for f in fonts_info["detected"][:5])
     color_summary = ", ".join(f"{c['hex']} ({c['role']}, {c['percentage']}%)" for c in colors[:6])
     heading_summary = " | ".join(f"{h['level']}: {h['text']}" for h in content_info["headings"][:6])
 
-    prompt = (
+    return (
         "Anda adalah analis desain UI/UX dan tipografi. Analisis data website berikut dan simpulkan gaya desainnya.\n"
         f"Judul: {content_info['title']}\n"
         f"Font terdeteksi: {font_summary}\n"
@@ -128,7 +163,8 @@ def _enhance_design_style_with_bedrock(
         f"Struktur tata letak CSS: {', '.join(heuristic_style['layout_signals'])}\n"
         f"Karakter sudut: {heuristic_style['radius_profile']}, Elevasi: {heuristic_style['elevation']}\n"
         f"Heading utama: {heading_summary}\n\n"
-        "Jawab HANYA dalam JSON valid tanpa markdown dan tanpa karakter em dash:\n"
+        "Berikan 3 rekomendasi font Google Fonts yang paling sesuai serta analisis ringkas dalam Bahasa Indonesia tanpa karakter em dash. "
+        "Jawab HANYA dalam format JSON valid:\n"
         "{\n"
         '  "archetype": "Nama kategori gaya desain yang spesifik dalam Bahasa Indonesia",\n'
         '  "summary": "Penjelasan 2 kalimat dalam Bahasa Indonesia tentang karakter visual, hierarki tipografi, dan kombinasi warnanya.",\n'
@@ -140,16 +176,135 @@ def _enhance_design_style_with_bedrock(
         "}"
     )
 
-    try:
-        client = session.client("bedrock-runtime", region_name=region)
-    except (NoCredentialsError, BotoCoreError, Exception):
-        return heuristic_style
 
+def _apply_ai_result(
+    heuristic_style: dict[str, Any],
+    parsed: dict[str, Any],
+    source: str,
+    engine: str,
+    note: str,
+) -> dict[str, Any]:
+    updated = dict(heuristic_style)
+    updated["source"] = source
+    updated["engine"] = engine
+    updated["status_note"] = note
+    updated["archetype"] = sanitize_text(str(parsed["archetype"]))
+    updated["summary"] = sanitize_text(str(parsed["summary"]))
+
+    recs = parsed.get("font_recommendations") or []
+    normalized_recs = []
+    for rec in recs[:3]:
+        if isinstance(rec, dict) and rec.get("name"):
+            normalized_recs.append(
+                {
+                    "name": sanitize_text(str(rec["name"])),
+                    "category": sanitize_text(str(rec.get("category", "Google Fonts"))),
+                    "reason": sanitize_text(str(rec.get("reason", ""))),
+                }
+            )
+    if normalized_recs:
+        updated["font_recommendations"] = normalized_recs
+    return updated
+
+
+def _call_gemini_ai(prompt: str, hero_bytes: bytes | None) -> tuple[dict[str, Any], str, str]:
+    api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY belum diisi.")
+
+    from google import genai
+
+    model_name = (os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    client = genai.Client(api_key=api_key)
+
+    inputs: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+    if hero_bytes:
+        inputs.append(
+            {
+                "type": "image",
+                "data": base64.b64encode(hero_bytes).decode("ascii"),
+                "mime_type": "image/jpeg",
+            }
+        )
+
+    interaction = client.interactions.create(
+        model=model_name,
+        input=inputs,
+        response_format={
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": DESIGN_STYLE_JSON_SCHEMA,
+        },
+    )
+    raw_text = interaction.output_text or ""
+    parsed = _extract_json_object(raw_text)
+    if not parsed or not parsed.get("archetype") or not parsed.get("summary"):
+        raise ValueError("Respons Gemini tidak berbentuk JSON desain yang valid.")
+    return parsed, f"Google Gemini ({model_name})", "gemini_api"
+
+
+def _call_openai_compat_ai(prompt: str, provider_name: str) -> tuple[dict[str, Any], str, str]:
+    if provider_name == "groq":
+        api_key = (os.getenv("GROQ_API_KEY") or "").strip()
+        if not api_key:
+            raise RuntimeError("GROQ_API_KEY belum diisi.")
+        endpoint = "https://api.groq.com/openai/v1/chat/completions"
+        model_name = (os.getenv("GROQ_MODEL") or "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
+        label = f"Groq ({model_name})"
+        source = "groq_api"
+    else:
+        api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+        if not api_key:
+            raise RuntimeError("OPENAI_API_KEY belum diisi.")
+        endpoint = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1/chat/completions").strip()
+        model_name = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip() or "gpt-4o-mini"
+        label = f"OpenAI ({model_name})"
+        source = "openai_api"
+
+    resp = requests.post(
+        endpoint,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model_name,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        },
+        timeout=20,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    raw_text = payload["choices"][0]["message"]["content"]
+    parsed = _extract_json_object(raw_text)
+    if not parsed or not parsed.get("archetype") or not parsed.get("summary"):
+        raise ValueError(f"Respons {label} tidak berbentuk JSON desain yang valid.")
+    return parsed, label, source
+
+
+def _call_bedrock_ai(
+    session: boto3.Session | None,
+    region: str,
+    prompt: str,
+    hero_bytes: bytes | None,
+) -> tuple[dict[str, Any], str, str]:
+    if session is None:
+        raise RuntimeError("Kredensial AWS belum tersedia.")
+
+    configured_model = (os.getenv("BEDROCK_MODEL_ID") or "").strip()
+    candidates: list[str] = []
+    if configured_model:
+        candidates.append(configured_model)
+    for model_id in DEFAULT_BEDROCK_MODELS:
+        if model_id not in candidates:
+            candidates.append(model_id)
+
+    client = session.client("bedrock-runtime", region_name=region)
     content_blocks: list[dict[str, Any]] = []
-    if content_info.get("hero_image_bytes"):
-        content_blocks.append({"image": {"format": "jpeg", "source": {"bytes": content_info["hero_image_bytes"]}}})
+    if hero_bytes:
+        content_blocks.append({"image": {"format": "jpeg", "source": {"bytes": hero_bytes}}})
     content_blocks.append({"text": prompt})
 
+    last_error = "Model Bedrock tidak dapat diakses"
     for model_id in candidates:
         try:
             response = client.converse(
@@ -161,30 +316,67 @@ def _enhance_design_style_with_bedrock(
             raw_reply = "\n".join(b.get("text", "") for b in blocks if "text" in b).strip()
             parsed = _extract_json_object(raw_reply)
             if parsed and parsed.get("archetype") and parsed.get("summary"):
-                updated = dict(heuristic_style)
-                updated["source"] = "aws_bedrock"
-                updated["engine"] = f"Amazon Bedrock ({model_id})"
-                updated["status_note"] = f"Gaya desain dianalisis menggunakan Amazon Bedrock ({model_id})."
-                updated["archetype"] = sanitize_text(str(parsed["archetype"]))
-                updated["summary"] = sanitize_text(str(parsed["summary"]))
-                recs = parsed.get("font_recommendations") or []
-                normalized_recs = []
-                for rec in recs[:3]:
-                    if isinstance(rec, dict) and rec.get("name"):
-                        normalized_recs.append(
-                            {
-                                "name": sanitize_text(str(rec["name"])),
-                                "category": sanitize_text(str(rec.get("category", "Google Fonts"))),
-                                "reason": sanitize_text(str(rec.get("reason", ""))),
-                            }
-                        )
-                if normalized_recs:
-                    updated["font_recommendations"] = normalized_recs
-                return updated
-        except (ClientError, BotoCoreError, Exception):
+                return parsed, f"Amazon Bedrock ({model_id})", "aws_bedrock"
+            last_error = f"Respons {model_id} tidak berbentuk JSON valid."
+        except (ClientError, BotoCoreError, Exception) as exc:
+            last_error = str(exc)
             continue
 
-    return heuristic_style
+    raise RuntimeError(last_error)
+
+
+def _enhance_design_style_with_ai(
+    session: boto3.Session | None,
+    region: str,
+    heuristic_style: dict[str, Any],
+    fonts_info: dict[str, Any],
+    colors: list[dict[str, Any]],
+    content_info: dict[str, Any],
+) -> dict[str, Any]:
+    prompt = _build_design_prompt(heuristic_style, fonts_info, colors, content_info)
+    hero_bytes = content_info.get("hero_image_bytes")
+    preferred = (os.getenv("AI_PROVIDER") or "auto").strip().lower()
+
+    if preferred in ("gemini", "bedrock", "groq", "openai"):
+        order = [preferred]
+    else:
+        order = []
+        if _has_real_key("GEMINI_API_KEY") or _has_real_key("GOOGLE_API_KEY"):
+            order.append("gemini")
+        if session is not None:
+            order.append("bedrock")
+        if _has_real_key("GROQ_API_KEY"):
+            order.append("groq")
+        if _has_real_key("OPENAI_API_KEY"):
+            order.append("openai")
+
+    if not order:
+        return heuristic_style
+
+    failures: list[str] = []
+    for provider in order:
+        try:
+            if provider == "gemini":
+                parsed, engine, source = _call_gemini_ai(prompt, hero_bytes)
+            elif provider == "bedrock":
+                parsed, engine, source = _call_bedrock_ai(session, region, prompt, hero_bytes)
+            else:
+                parsed, engine, source = _call_openai_compat_ai(prompt, provider)
+            return _apply_ai_result(
+                heuristic_style,
+                parsed,
+                source=source,
+                engine=engine,
+                note=f"Gaya desain dan rekomendasi tipografi dianalisis langsung oleh {engine}.",
+            )
+        except Exception as exc:
+            failures.append(f"{provider}: {exc}")
+
+    updated = dict(heuristic_style)
+    updated["status_note"] = (
+        f"Penyedia AI gagal diakses ({'; '.join(failures)[:180]}). Menampilkan analisis CSS & DOM lokal."
+    )
+    return updated
 
 
 @app.route("/", methods=["GET"])
@@ -194,7 +386,7 @@ def index():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok"})
+    return jsonify({"status": "ok", "ai_providers_configured": _configured_ai_providers()})
 
 
 @app.route("/favicon.ico", methods=["GET"])
@@ -318,7 +510,7 @@ def analyze_url():
 
     session, region = _aws_session()
     hero_ocr = _detect_hero_ocr(session, region, content_info.get("hero_image_bytes"))
-    design_style = _enhance_design_style_with_bedrock(
+    design_style = _enhance_design_style_with_ai(
         session,
         region,
         heuristic_style,
