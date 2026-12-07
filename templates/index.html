@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpeciLab: Analisis Font, Warna, Gaya Desain, Isi &amp; Gambar Link Web ke Markdown</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#konten-utama">Lompat ke konten utama</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-block">
+        <a href="#input-url" class="brand-wordmark">SpeciLab</a>
+        <span class="draft-marker">Draft Tanpa Arahan Brand</span>
+      </div>
+
+      <nav class="site-nav" aria-label="Navigasi bagian halaman">
+        <a href="#input-url">Link Web</a>
+        <a href="#gaya-font">Gaya &amp; Font</a>
+        <a href="#palet">Warna</a>
+        <a href="#isi-gambar">Isi &amp; Gambar</a>
+        <a href="#hasil-md">File .md</a>
+      </nav>
+
+      <button type="button" id="themeToggle" class="btn btn-secondary btn-compact" aria-pressed="false">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+        </svg>
+        <span id="themeToggleLabel">Mode Gelap</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="konten-utama" class="container main-content">
+    <section class="intro-strip" aria-labelledby="judul-halaman">
+      <h1 id="judul-halaman">Analisis Link Web: Font, Warna, Gaya Desain, Isi &amp; Gambar ke File Markdown</h1>
+      <p class="intro-copy">
+        Masukkan URL halaman web untuk mengekstrak font yang dipakai, palet warna CSS (HEX &amp; RGB), analisis gaya desain, ringkasan isi beserta daftar gambar, lalu unduh hasilnya sebagai file Markdown (<code>.md</code>).
+      </p>
+    </section>
+
+    <div id="errorBanner" class="alert-banner" role="alert" hidden>
+      <span id="errorMessage">Terjadi kesalahan saat menganalisis link web.</span>
+      <button type="button" id="dismissErrorBtn" class="btn btn-secondary btn-compact" aria-label="Tutup pesan kesalahan">Tutup</button>
+    </div>
+
+    <div class="workbench-grid">
+      <!-- Kolom Kiri: Input Link Web & Kontrol Export -->
+      <section id="input-url" class="panel panel-upload" aria-labelledby="judul-input">
+        <div class="panel-head">
+          <h2 id="judul-input">1. Masukkan Link Web</h2>
+          <span id="metaHostBadge" class="meta-mono">http / https</span>
+        </div>
+
+        <form id="urlForm" novalidate>
+          <div class="field-group">
+            <label for="urlInput" class="field-label">Alamat Website (URL)</label>
+            <input
+              type="url"
+              id="urlInput"
+              name="url"
+              class="text-input"
+              placeholder="https://contoh-web.com"
+              autocomplete="url"
+              required
+            >
+          </div>
+
+          <div class="action-row">
+            <button type="submit" id="analyzeBtn" class="btn btn-primary">
+              Analisis Link Web
+            </button>
+            <button type="button" id="sampleUrlBtn" class="btn btn-secondary">
+              Coba Contoh Link
+            </button>
+            <button type="button" id="resetBtn" class="btn btn-secondary" hidden>
+              Reset
+            </button>
+          </div>
+        </form>
+
+        <div id="loadingBox" class="loading-box" role="status" aria-live="polite" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Sedang mengambil HTML, stylesheet CSS, font, warna, dan gambar...</span>
+        </div>
+
+        <div id="exportCard" class="export-card" hidden>
+          <div class="export-head">
+            <span class="export-title">File Markdown Siap Diunduh</span>
+            <span id="exportFilename" class="meta-mono">-</span>
+          </div>
+          <p class="export-desc">File laporan lengkap tersimpan otomatis di folder <code>exports/</code> dan dapat langsung diunduh atau disalin.</p>
+          <div class="action-row">
+            <a id="downloadMdLink" href="#" download class="btn btn-primary">
+              Unduh File .md
+            </a>
+            <button type="button" id="copyMdQuickBtn" class="btn btn-secondary">
+              Salin Markdown
+            </button>
+          </div>
+        </div>
+
+        <div id="summaryCard" class="summary-card" hidden>
+          <div class="summary-row">
+            <span class="summary-key">URL Final</span>
+            <a id="summaryFinalUrl" href="#" target="_blank" rel="noopener noreferrer" class="summary-val-link">-</a>
+          </div>
+          <div class="summary-row">
+            <span class="summary-key">Bahasa / CSS</span>
+            <span id="summaryStats" class="meta-mono">-</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-key">Waktu</span>
+            <span id="summaryTime" class="meta-mono">-</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Kolom Kanan: Hasil Analisis -->
+      <div class="results-column">
+        <!-- Gaya Desain & Font -->
+        <section id="gaya-font" class="panel" aria-labelledby="judul-gaya-font">
+          <div class="panel-head">
+            <h2 id="judul-gaya-font">2. Gaya Desain &amp; Font yang Dipakai</h2>
+            <span id="styleEngineBadge" class="status-tag">Menunggu</span>
+          </div>
+
+          <div id="styleEmpty" class="section-empty">
+            <p>Masukkan link web lalu klik <strong>Analisis Link Web</strong> untuk melihat kategori gaya desain, struktur layout, serta daftar font yang dipakai halaman.</p>
+          </div>
+
+          <div id="styleContent" hidden>
+            <p id="styleNote" class="engine-note"></p>
+            <div class="typo-summary-box">
+              <div class="typo-category-label">Kategori Gaya Desain</div>
+              <div id="styleArchetype" class="typo-category-value">-</div>
+              <p id="styleSummaryText" class="typo-analysis-text"></p>
+              <div id="styleMetrics" class="chip-row"></div>
+            </div>
+
+            <h3 class="sub-heading">Font Terdeteksi di Halaman</h3>
+            <ul id="detectedFontList" class="ocr-list"></ul>
+
+            <h3 class="sub-heading sub-heading-spaced">Rekomendasi Font Serupa / Pelengkap</h3>
+            <div id="fontRecList" class="font-list"></div>
+          </div>
+        </section>
+
+        <!-- Palet Warna -->
+        <section id="palet" class="panel" aria-labelledby="judul-palet">
+          <div class="panel-head">
+            <h2 id="judul-palet">3. Palet Warna yang Dipakai</h2>
+            <span id="colorCountBadge" class="meta-mono">HEX &amp; RGB</span>
+          </div>
+
+          <div id="paletteEmpty" class="section-empty">
+            <p>Warna latar, teks, aksen, dan token variabel CSS dari halaman target akan ditampilkan di sini.</p>
+          </div>
+
+          <div id="paletteContent" hidden>
+            <div id="proportionBar" class="proportion-bar" aria-label="Diagram proporsi warna halaman"></div>
+            <div id="swatchGrid" class="swatch-grid"></div>
+          </div>
+        </section>
+
+        <!-- Isi Halaman & Gambar -->
+        <section id="isi-gambar" class="panel" aria-labelledby="judul-isi-gambar">
+          <div class="panel-head">
+            <h2 id="judul-isi-gambar">4. Isi Halaman &amp; Daftar Gambar</h2>
+            <span id="contentCountBadge" class="meta-mono">Konten DOM</span>
+          </div>
+
+          <div id="contentEmpty" class="section-empty">
+            <p>Judul halaman, deskripsi meta, hierarki heading (H1-H3), ringkasan isi paragraf, dan aset gambar akan muncul di sini.</p>
+          </div>
+
+          <div id="contentBody" hidden>
+            <div class="content-meta-box">
+              <div class="typo-category-label">Judul &amp; Deskripsi Halaman</div>
+              <div id="pageTitleVal" class="typo-category-value">-</div>
+              <p id="pageDescVal" class="typo-analysis-text"></p>
+            </div>
+
+            <h3 class="sub-heading">Struktur Heading (H1 - H3)</h3>
+            <ul id="headingList" class="ocr-list"></ul>
+
+            <h3 class="sub-heading sub-heading-spaced">Ringkasan Isi Konten</h3>
+            <div id="paragraphList" class="paragraph-stack"></div>
+
+            <h3 class="sub-heading sub-heading-spaced">Daftar Gambar pada Halaman</h3>
+            <div id="imageGrid" class="image-grid"></div>
+          </div>
+        </section>
+
+        <!-- File Markdown -->
+        <section id="hasil-md" class="panel" aria-labelledby="judul-md">
+          <div class="panel-head">
+            <h2 id="judul-md">5. Pratinjau File Markdown (.md)</h2>
+            <div class="panel-actions">
+              <a id="downloadMdBottomLink" href="#" download class="btn btn-primary btn-compact" hidden>
+                Unduh File .md
+              </a>
+              <button type="button" id="copyMdBtn" class="btn btn-secondary btn-compact" disabled>
+                Salin Markdown
+              </button>
+            </div>
+          </div>
+
+          <div id="mdEmpty" class="section-empty">
+            <p>Dokumen <code>.md</code> gabungan (font, warna, gaya desain, isi halaman, dan gambar) akan otomatis tersusun di sini.</p>
+          </div>
+
+          <div id="mdContent" hidden>
+            <pre class="md-preview"><code id="mdOutput"></code></pre>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>SpeciLab: Inspektor link web untuk font, warna, gaya desain, konten, dan ekspor Markdown (.md).</span>
+      <span id="liveRegion" class="sr-only" aria-live="polite"></span>
+    </div>
+  </footer>
+
+  <script defer>
+    (() => {
+      const htmlEl = document.documentElement;
+      const themeToggle = document.getElementById("themeToggle");
+      const themeToggleLabel = document.getElementById("themeToggleLabel");
+
+      const applyTheme = (theme) => {
+        const next = theme === "dark" ? "dark" : "light";
+        htmlEl.setAttribute("data-theme", next);
+        themeToggle.setAttribute("aria-pressed", String(next === "dark"));
+        themeToggleLabel.textContent = next === "dark" ? "Mode Terang" : "Mode Gelap";
+        try {
+          localStorage.setItem("specilab_theme", next);
+        } catch (_err) {
+          // Ignore storage restrictions.
+        }
+      };
+
+      try {
+        const savedTheme = localStorage.getItem("specilab_theme");
+        if (savedTheme === "dark" || savedTheme === "light") {
+          applyTheme(savedTheme);
+        }
+      } catch (_err) {
+        // Ignore storage restrictions.
+      }
+
+      themeToggle.addEventListener("click", () => {
+        const current = htmlEl.getAttribute("data-theme");
+        applyTheme(current === "dark" ? "light" : "dark");
+      });
+
+      const urlForm = document.getElementById("urlForm");
+      const urlInput = document.getElementById("urlInput");
+      const analyzeBtn = document.getElementById("analyzeBtn");
+      const sampleUrlBtn = document.getElementById("sampleUrlBtn");
+      const resetBtn = document.getElementById("resetBtn");
+      const loadingBox = document.getElementById("loadingBox");
+      const errorBanner = document.getElementById("errorBanner");
+      const errorMessage = document.getElementById("errorMessage");
+      const dismissErrorBtn = document.getElementById("dismissErrorBtn");
+
+      const metaHostBadge = document.getElementById("metaHostBadge");
+      const exportCard = document.getElementById("exportCard");
+      const exportFilename = document.getElementById("exportFilename");
+      const downloadMdLink = document.getElementById("downloadMdLink");
+      const copyMdQuickBtn = document.getElementById("copyMdQuickBtn");
+      const summaryCard = document.getElementById("summaryCard");
+      const summaryFinalUrl = document.getElementById("summaryFinalUrl");
+      const summaryStats = document.getElementById("summaryStats");
+      const summaryTime = document.getElementById("summaryTime");
+
+      const styleEngineBadge = document.getElementById("styleEngineBadge");
+      const styleEmpty = document.getElementById("styleEmpty");
+      const styleContent = document.getElementById("styleContent");
+      const styleNote = document.getElementById("styleNote");
+      const styleArchetype = document.getElementById("styleArchetype");
+      const styleSummaryText = document.getElementById("styleSummaryText");
+      const styleMetrics = document.getElementById("styleMetrics");
+      const detectedFontList = document.getElementById("detectedFontList");
+      const fontRecList = document.getElementById("fontRecList");
+
+      const colorCountBadge = document.getElementById("colorCountBadge");
+      const paletteEmpty = document.getElementById("paletteEmpty");
+      const paletteContent = document.getElementById("paletteContent");
+      const proportionBar = document.getElementById("proportionBar");
+      const swatchGrid = document.getElementById("swatchGrid");
+
+      const contentCountBadge = document.getElementById("contentCountBadge");
+      const contentEmpty = document.getElementById("contentEmpty");
+      const contentBody = document.getElementById("contentBody");
+      const pageTitleVal = document.getElementById("pageTitleVal");
+      const pageDescVal = document.getElementById("pageDescVal");
+      const headingList = document.getElementById("headingList");
+      const paragraphList = document.getElementById("paragraphList");
+      const imageGrid = document.getElementById("imageGrid");
+
+      const downloadMdBottomLink = document.getElementById("downloadMdBottomLink");
+      const copyMdBtn = document.getElementById("copyMdBtn");
+      const mdEmpty = document.getElementById("mdEmpty");
+      const mdContent = document.getElementById("mdContent");
+      const mdOutput = document.getElementById("mdOutput");
+      const liveRegion = document.getElementById("liveRegion");
+
+      let currentMarkdown = "";
+
+      const announce = (text) => {
+        liveRegion.textContent = text;
+      };
+
+      const showError = (msg) => {
+        errorMessage.textContent = msg;
+        errorBanner.hidden = false;
+      };
+
+      const hideError = () => {
+        errorBanner.hidden = true;
+      };
+
+      dismissErrorBtn.addEventListener("click", hideError);
+
+      const copyText = async (value) => {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(value);
+          return;
+        }
+        const temp = document.createElement("textarea");
+        temp.value = value;
+        temp.setAttribute("readonly", "");
+        temp.style.position = "absolute";
+        temp.style.left = "-9999px";
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand("copy");
+        document.body.removeChild(temp);
+      };
+
+      const clearAllResults = () => {
+        currentMarkdown = "";
+        metaHostBadge.textContent = "http / https";
+        exportCard.hidden = true;
+        summaryCard.hidden = true;
+
+        styleEngineBadge.textContent = "Menunggu";
+        styleEngineBadge.className = "status-tag";
+        styleEmpty.hidden = false;
+        styleContent.hidden = true;
+        styleMetrics.innerHTML = "";
+        detectedFontList.innerHTML = "";
+        fontRecList.innerHTML = "";
+
+        colorCountBadge.textContent = "HEX & RGB";
+        paletteEmpty.hidden = false;
+        paletteContent.hidden = true;
+        proportionBar.innerHTML = "";
+        swatchGrid.innerHTML = "";
+
+        contentCountBadge.textContent = "Konten DOM";
+        contentEmpty.hidden = false;
+        contentBody.hidden = true;
+        headingList.innerHTML = "";
+        paragraphList.innerHTML = "";
+        imageGrid.innerHTML = "";
+
+        copyMdBtn.disabled = true;
+        downloadMdBottomLink.hidden = true;
+        downloadMdBottomLink.href = "#";
+        downloadMdLink.href = "#";
+        mdEmpty.hidden = false;
+        mdContent.hidden = true;
+        mdOutput.textContent = "";
+      };
+
+      sampleUrlBtn.addEventListener("click", () => {
+        hideError();
+        urlInput.value = `${window.location.origin}/sample-site`;
+        resetBtn.hidden = false;
+        announce("Contoh link web dimuat. Klik Analisis Link Web untuk menjalankan pemeriksaan.");
+      });
+
+      resetBtn.addEventListener("click", () => {
+        hideError();
+        urlInput.value = "";
+        clearAllResults();
+        resetBtn.hidden = true;
+        announce("Formulir dan hasil analisis telah direset.");
+      });
+
+      const handleCopyMarkdown = async (buttonEl) => {
+        if (!currentMarkdown) return;
+        try {
+          await copyText(currentMarkdown);
+          const prev = buttonEl.textContent;
+          buttonEl.textContent = "Tersalin!";
+          announce("Isi file Markdown berhasil disalin ke clipboard.");
+          setTimeout(() => {
+            buttonEl.textContent = prev;
+          }, 1600);
+        } catch (_err) {
+          showError("Gagal menyalin isi Markdown.");
+        }
+      };
+
+      copyMdBtn.addEventListener("click", () => handleCopyMarkdown(copyMdBtn));
+      copyMdQuickBtn.addEventListener("click", () => handleCopyMarkdown(copyMdQuickBtn));
+
+      const renderStyleAndFonts = (style, fonts) => {
+        const isBedrock = style.source === "aws_bedrock";
+        styleEngineBadge.textContent = isBedrock ? "Amazon Bedrock" : "Analisis Lokal";
+        styleEngineBadge.className = `status-tag ${isBedrock ? "is-ok" : "is-fallback"}`;
+        styleNote.textContent = style.status_note || "";
+        styleArchetype.textContent = style.archetype || "-";
+        styleSummaryText.textContent = style.summary || "";
+
+        styleMetrics.innerHTML = "";
+        const badges = [
+          `Tema: ${style.polarity || "-"}`,
+          `Sudut: ${style.radius_profile || "-"}`,
+          `Elevasi: ${style.elevation || "-"}`,
+          ...(style.layout_signals || []),
+        ];
+        badges.forEach((label) => {
+          const span = document.createElement("span");
+          span.className = "metric-chip";
+          span.textContent = label;
+          styleMetrics.appendChild(span);
+        });
+
+        detectedFontList.innerHTML = "";
+        (fonts.detected || []).forEach((font) => {
+          const li = document.createElement("li");
+          li.className = "ocr-item";
+
+          const left = document.createElement("div");
+          const strong = document.createElement("strong");
+          strong.textContent = font.name;
+          const sub = document.createElement("div");
+          sub.className = "font-source-sub";
+          sub.textContent = font.source;
+          left.appendChild(strong);
+          left.appendChild(sub);
+
+          const role = document.createElement("span");
+          role.className = "ocr-conf";
+          role.textContent = font.role;
+
+          li.appendChild(left);
+          li.appendChild(role);
+          detectedFontList.appendChild(li);
+        });
+
+        fontRecList.innerHTML = "";
+        (style.font_recommendations || []).forEach((rec, idx) => {
+          const card = document.createElement("article");
+          card.className = "font-card";
+
+          const head = document.createElement("div");
+          head.className = "font-card-head";
+          const wrap = document.createElement("div");
+          const rank = document.createElement("span");
+          rank.className = "font-rank";
+          rank.textContent = `#${idx + 1}`;
+          const name = document.createElement("strong");
+          name.className = "font-name";
+          name.textContent = rec.name;
+          wrap.appendChild(rank);
+          wrap.appendChild(name);
+
+          const cat = document.createElement("span");
+          cat.className = "font-cat";
+          cat.textContent = rec.category || "Google Fonts";
+          head.appendChild(wrap);
+          head.appendChild(cat);
+
+          const reason = document.createElement("p");
+          reason.className = "font-reason";
+          reason.textContent = rec.reason || "";
+
+          const link = document.createElement("a");
+          link.className = "font-link";
+          link.href = `https://fonts.google.com/specimen/${encodeURIComponent(rec.name.replace(/\s+/g, "+"))}`;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = `Lihat ${rec.name} di Google Fonts`;
+
+          card.appendChild(head);
+          card.appendChild(reason);
+          card.appendChild(link);
+          fontRecList.appendChild(card);
+        });
+
+        styleEmpty.hidden = true;
+        styleContent.hidden = false;
+      };
+
+      const renderPalette = (colors, totalUnique) => {
+        proportionBar.innerHTML = "";
+        swatchGrid.innerHTML = "";
+        colorCountBadge.textContent = `${colors.length} utama (${totalUnique || colors.length} unik)`;
+
+        if (!colors.length) {
+          const emptyMsg = document.createElement("p");
+          emptyMsg.className = "engine-note";
+          emptyMsg.textContent = "Tidak ada deklarasi warna HEX/RGB eksplisit pada CSS yang dapat diakses.";
+          swatchGrid.appendChild(emptyMsg);
+        } else {
+          colors.forEach((color) => {
+            const seg = document.createElement("div");
+            seg.className = "proportion-segment";
+            seg.style.width = `${Math.max(4, color.percentage)}%`;
+            seg.style.backgroundColor = color.hex;
+            seg.title = `${color.hex} (${color.percentage}%)`;
+            proportionBar.appendChild(seg);
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "swatch-card";
+            btn.setAttribute("aria-label", `Salin kode HEX ${color.hex}, ${color.rgb_text}, ${color.role}`);
+
+            const preview = document.createElement("div");
+            preview.className = "swatch-color";
+            preview.style.backgroundColor = color.hex;
+            preview.style.color = color.text_color;
+
+            const pctSpan = document.createElement("span");
+            pctSpan.className = "swatch-pct";
+            pctSpan.textContent = `${color.percentage}%`;
+
+            const badge = document.createElement("span");
+            badge.className = "swatch-copy-badge";
+            badge.textContent = "Copy HEX";
+
+            preview.appendChild(pctSpan);
+            preview.appendChild(badge);
+
+            const meta = document.createElement("div");
+            meta.className = "swatch-meta";
+            const hexLine = document.createElement("span");
+            hexLine.className = "swatch-hex";
+            hexLine.textContent = color.hex;
+
+            const rgbLine = document.createElement("span");
+            rgbLine.className = "swatch-rgb";
+            rgbLine.textContent = color.rgb_text;
+
+            const roleLine = document.createElement("span");
+            roleLine.className = "swatch-role";
+            roleLine.textContent = color.token ? `${color.role} (${color.token})` : color.role;
+
+            meta.appendChild(hexLine);
+            meta.appendChild(rgbLine);
+            meta.appendChild(roleLine);
+            btn.appendChild(preview);
+            btn.appendChild(meta);
+
+            btn.addEventListener("click", async () => {
+              try {
+                await copyText(color.hex);
+                badge.textContent = "Tersalin!";
+                announce(`Kode ${color.hex} berhasil disalin.`);
+                setTimeout(() => {
+                  badge.textContent = "Copy HEX";
+                }, 1600);
+              } catch (_err) {
+                showError(`Gagal menyalin ${color.hex}.`);
+              }
+            });
+
+            swatchGrid.appendChild(btn);
+          });
+        }
+
+        paletteEmpty.hidden = true;
+        paletteContent.hidden = false;
+      };
+
+      const renderContentAndImages = (content, images) => {
+        pageTitleVal.textContent = content.title || "-";
+        pageDescVal.textContent = content.meta_description || "(Tidak ada meta description)";
+        contentCountBadge.textContent = `${(content.headings || []).length} heading, ${(images || []).length} gambar`;
+
+        headingList.innerHTML = "";
+        if (!(content.headings || []).length) {
+          const li = document.createElement("li");
+          li.className = "ocr-empty-item";
+          li.textContent = "Tidak ada heading H1-H3 yang ditemukan.";
+          headingList.appendChild(li);
+        } else {
+          content.headings.forEach((h) => {
+            const li = document.createElement("li");
+            li.className = "ocr-item";
+            const txt = document.createElement("span");
+            txt.className = "ocr-text";
+            txt.textContent = h.text;
+            const lvl = document.createElement("span");
+            lvl.className = "ocr-conf";
+            lvl.textContent = h.level;
+            li.appendChild(txt);
+            li.appendChild(lvl);
+            headingList.appendChild(li);
+          });
+        }
+
+        paragraphList.innerHTML = "";
+        if (!(content.paragraphs || []).length) {
+          const p = document.createElement("p");
+          p.className = "engine-note";
+          p.textContent = "Tidak ada paragraf konten utama yang diekstrak.";
+          paragraphList.appendChild(p);
+        } else {
+          content.paragraphs.forEach((txt) => {
+            const box = document.createElement("p");
+            box.className = "content-excerpt";
+            box.textContent = txt;
+            paragraphList.appendChild(box);
+          });
+        }
+
+        imageGrid.innerHTML = "";
+        if (!(images || []).length) {
+          const p = document.createElement("p");
+          p.className = "engine-note";
+          p.textContent = "Tidak ada gambar (<img> atau og:image) yang ditemukan di halaman.";
+          imageGrid.appendChild(p);
+        } else {
+          images.forEach((imgInfo) => {
+            const card = document.createElement("article");
+            card.className = "image-card";
+
+            const thumb = document.createElement("img");
+            thumb.src = imgInfo.url;
+            thumb.alt = imgInfo.alt || "Gambar halaman web";
+            thumb.width = 320;
+            thumb.height = 180;
+            thumb.loading = "lazy";
+            thumb.addEventListener("error", () => {
+              thumb.hidden = true;
+            });
+
+            const body = document.createElement("div");
+            body.className = "image-card-body";
+
+            const alt = document.createElement("div");
+            alt.className = "image-alt";
+            alt.textContent = imgInfo.alt || "(Tanpa alt)";
+
+            const link = document.createElement("a");
+            link.className = "image-url-link";
+            link.href = imgInfo.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = imgInfo.url;
+
+            body.appendChild(alt);
+            body.appendChild(link);
+            card.appendChild(thumb);
+            card.appendChild(body);
+            imageGrid.appendChild(card);
+          });
+        }
+
+        contentEmpty.hidden = true;
+        contentBody.hidden = false;
+      };
+
+      const renderMarkdown = (data) => {
+        currentMarkdown = data.markdown || "";
+        mdOutput.textContent = currentMarkdown;
+        mdEmpty.hidden = true;
+        mdContent.hidden = false;
+        copyMdBtn.disabled = !currentMarkdown;
+
+        exportFilename.textContent = data.md_filename || "laporan.md";
+        const downloadUrl = data.md_download_url || "#";
+        const filename = data.md_filename || "laporan.md";
+        downloadMdLink.href = downloadUrl;
+        downloadMdLink.setAttribute("download", filename);
+        downloadMdBottomLink.href = downloadUrl;
+        downloadMdBottomLink.setAttribute("download", filename);
+        downloadMdBottomLink.hidden = false;
+        exportCard.hidden = false;
+      };
+
+      urlForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        hideError();
+        const rawUrl = urlInput.value.trim();
+        if (!rawUrl) {
+          showError("Masukkan link web (URL) terlebih dahulu.");
+          return;
+        }
+
+        analyzeBtn.disabled = true;
+        sampleUrlBtn.disabled = true;
+        loadingBox.hidden = false;
+        loadingBox.setAttribute("aria-busy", "true");
+
+        try {
+          const res = await fetch("/api/analyze-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: rawUrl }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || "Gagal menganalisis link web.");
+          }
+
+          metaHostBadge.textContent = data.meta.hostname || "web";
+          summaryFinalUrl.textContent = data.meta.final_url;
+          summaryFinalUrl.href = data.meta.final_url;
+          summaryStats.textContent = `Bahasa: ${data.content.lang} | CSS eksternal: ${data.meta.stylesheet_count}`;
+          summaryTime.textContent = data.meta.analyzed_at;
+          summaryCard.hidden = false;
+          resetBtn.hidden = false;
+
+          renderStyleAndFonts(data.design_style || {}, data.fonts || {});
+          renderPalette(data.colors || [], data.total_unique_colors || 0);
+          renderContentAndImages(data.content || {}, data.images || []);
+          renderMarkdown(data);
+
+          announce(`Analisis link ${data.meta.hostname} selesai dan file Markdown siap diunduh.`);
+        } catch (err) {
+          showError(err.message || "Terjadi kesalahan saat menganalisis link web.");
+        } finally {
+          loadingBox.hidden = true;
+          loadingBox.removeAttribute("aria-busy");
+          analyzeBtn.disabled = false;
+          sampleUrlBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
