@@ -15,6 +15,7 @@ from typing import Any
 
 import boto3
 import requests
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
@@ -34,6 +35,13 @@ from analyzer import (
 load_dotenv()
 
 DEFAULT_REGION = "us-east-1"
+AWS_CLIENT_CONFIG = Config(connect_timeout=4, read_timeout=8, retries={"max_attempts": 1})
+DEFAULT_GEMINI_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+    "gemini-4-argon",
+)
 DEFAULT_BEDROCK_MODELS = (
     "amazon.nova-pro-v1:0",
     "us.amazon.nova-pro-v1:0",
@@ -117,7 +125,7 @@ def _detect_hero_ocr(session: boto3.Session | None, region: str, hero_bytes: byt
         return {"source": "skipped", "full_text": "", "items": []}
 
     try:
-        client = session.client("rekognition", region_name=region)
+        client = session.client("rekognition", region_name=region, config=AWS_CLIENT_CONFIG)
         resp = client.detect_text(Image={"Bytes": hero_bytes})
         lines = [
             det.get("DetectedText", "").strip()
@@ -214,8 +222,18 @@ def _call_gemini_ai(prompt: str, hero_bytes: bytes | None) -> tuple[dict[str, An
 
     from google import genai
 
-    model_name = (os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
-    client = genai.Client(api_key=api_key)
+    configured_model = (os.getenv("GEMINI_MODEL") or "").strip()
+    candidates: list[str] = []
+    if configured_model:
+        candidates.append(configured_model)
+    for model_name in DEFAULT_GEMINI_MODELS:
+        if model_name not in candidates:
+            candidates.append(model_name)
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options={"timeout": 20000, "retry_options": {"attempts": 1}},
+    )
 
     inputs: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
     if hero_bytes:
@@ -227,20 +245,28 @@ def _call_gemini_ai(prompt: str, hero_bytes: bytes | None) -> tuple[dict[str, An
             }
         )
 
-    interaction = client.interactions.create(
-        model=model_name,
-        input=inputs,
-        response_format={
-            "type": "text",
-            "mime_type": "application/json",
-            "schema": DESIGN_STYLE_JSON_SCHEMA,
-        },
-    )
-    raw_text = interaction.output_text or ""
-    parsed = _extract_json_object(raw_text)
-    if not parsed or not parsed.get("archetype") or not parsed.get("summary"):
-        raise ValueError("Respons Gemini tidak berbentuk JSON desain yang valid.")
-    return parsed, f"Google Gemini ({model_name})", "gemini_api"
+    last_error = "Model Gemini tidak dapat diakses"
+    for model_name in candidates:
+        try:
+            interaction = client.interactions.create(
+                model=model_name,
+                input=inputs,
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": DESIGN_STYLE_JSON_SCHEMA,
+                },
+            )
+            raw_text = interaction.output_text or ""
+            parsed = _extract_json_object(raw_text)
+            if parsed and parsed.get("archetype") and parsed.get("summary"):
+                return parsed, f"Google Gemini ({model_name})", "gemini_api"
+            last_error = f"Respons Gemini ({model_name}) tidak berbentuk JSON desain yang valid."
+        except Exception as exc:
+            last_error = str(exc)
+            continue
+
+    raise RuntimeError(last_error)
 
 
 def _call_openai_compat_ai(prompt: str, provider_name: str) -> tuple[dict[str, Any], str, str]:
@@ -298,7 +324,7 @@ def _call_bedrock_ai(
         if model_id not in candidates:
             candidates.append(model_id)
 
-    client = session.client("bedrock-runtime", region_name=region)
+    client = session.client("bedrock-runtime", region_name=region, config=AWS_CLIENT_CONFIG)
     content_blocks: list[dict[str, Any]] = []
     if hero_bytes:
         content_blocks.append({"image": {"format": "jpeg", "source": {"bytes": hero_bytes}}})
